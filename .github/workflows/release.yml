@@ -64,6 +64,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.event.repository.name }}
@@ -82,6 +84,7 @@ jobs:
           ssh-key: ${{ secrets.TAP_KEY }}
           path: tap
       - name: Set the version and tag it
+        id: version
         run: |
           for r in . ../tap; do
             git -C $r config user.name "github-actions[bot]"
@@ -89,6 +92,7 @@ jobs:
           done
           version=$(python3 ../tap/release/prepare.py "$BUMP" "$RUNNER_TEMP/notes.md" $EMPTY)
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             # An earlier attempt of this run may have stopped after the tag. Then the rest is done now.
             [ "$(git rev-parse "v$version^{commit}~1")" = "$GITHUB_SHA" ] || { echo "::error::v$version exists already"; exit 1; }
@@ -115,6 +119,8 @@ jobs:
             sha=$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)
           fi
           update() {
+            # The ready-made builds are of the last version. The next jobs add new ones.
+            python3 "$GITHUB_WORKSPACE/tap/release/bottle.py" "$1"
             sed -i -e "s#^  url .*#  url \"$url\"#" -e "s#^  sha256 .*#  sha256 \"$sha\"#" "$1"
             grep -qF "$url" "$1" && grep -qF "$sha" "$1" && ruby -c "$1" >/dev/null
           }
@@ -136,3 +142,104 @@ jobs:
       - name: Publish the site
         # Cloudflare publishes the site from this branch.
         run: git push $DRY origin "v$VERSION^{commit}:refs/heads/release"
+
+  # Homebrew builds the app from source until this is done, or if it fails.
+  # A build for one version of macOS also works on later ones.
+  bottle:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      REPO: ${{ github.event.repository.name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amir-habibvand/homebrew-tap
+          path: tap
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.dry_run
+        with:
+          path: app
+          persist-credentials: false
+      - name: Use the source code from here, because nothing is published
+        if: inputs.dry_run
+        run: |
+          git config --global user.name test
+          git config --global user.email test@localhost
+          source="$RUNNER_TEMP/v$VERSION.tar.gz"
+          cd app
+          python3 ../tap/release/prepare.py "$BUMP" "$RUNNER_TEMP/notes.md" $EMPTY
+          git commit -q -a -m "$NAME $VERSION"
+          git archive --format=tar.gz --prefix="$REPO-$VERSION/" -o "$source" HEAD
+          cd ../tap
+          python3 release/bottle.py "Formula/$REPO.rb"
+          sha=$(shasum -a 256 "$source" | cut -d' ' -f1)
+          sed -i '' -e "s#^  url .*#  url \"file://$source\"#" -e "s#^  sha256 .*#  sha256 \"$sha\"#" "Formula/$REPO.rb"
+          git commit -q -a -m "Try $REPO $VERSION"
+      - name: Build it with Homebrew
+        run: |
+          grep -q "^  url .*/v$VERSION.tar.gz\"$" "tap/Formula/$REPO.rb"
+          brew tap amir-habibvand/tap "$PWD/tap"
+          brew trust --tap amir-habibvand/tap
+          brew install --build-bottle "amir-habibvand/tap/$REPO"
+          brew test "amir-habibvand/tap/$REPO"
+          mkdir bottle
+          cd bottle
+          brew bottle --json --no-rebuild --root-url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" "amir-habibvand/tap/$REPO"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bottle-${{ matrix.os }}
+          path: bottle
+          if-no-files-found: error
+          overwrite: true
+
+  # Like publish, this runs no code of the app. It adds the builds that worked.
+  publish-bottles:
+    needs: [publish, bottle]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.event.repository.name }}
+      VERSION: ${{ needs.publish.outputs.version }}
+      DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amir-habibvand/homebrew-tap
+          ssh-key: ${{ secrets.TAP_KEY }}
+          path: tap
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bottle-*
+          path: bottles
+          merge-multiple: true
+      - name: Add the builds to the release and the formula
+        run: |
+          python3 tap/release/bottle.py "tap/Formula/$REPO.rb" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" bottles
+          ruby -c "tap/Formula/$REPO.rb"
+          git -C tap diff
+          ls -l bottles
+          if [ -z "$DRY" ]; then
+            # A newer release has its own builds.
+            grep -q "^  url .*/v$VERSION.tar.gz\"$" "tap/Formula/$REPO.rb"
+            gh release upload "v$VERSION" bottles/*.bottle.tar.gz --clobber -R "$GITHUB_REPOSITORY"
+          fi
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Add ready-made builds of $REPO $VERSION" "Formula/$REPO.rb"
+          git pull -q --rebase
+          git push $DRY origin HEAD:refs/heads/main
