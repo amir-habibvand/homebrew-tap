@@ -11,6 +11,11 @@ class Fnd < Formula
   license "GPL-3.0-only"
   head "https://github.com/amir-habibvand/fnd.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/amir-habibvand/fnd/releases/download/v0.1.1"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "1ddb50393422b893acfb25693d4c4cfde8b27496ef430b93333348aa01fd35b7"
+  end
+
   depends_on "rust" => :build
   depends_on macos: :sonoma
 
