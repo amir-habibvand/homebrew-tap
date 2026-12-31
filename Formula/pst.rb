@@ -9,6 +9,11 @@ class Pst < Formula
   license "GPL-3.0-only"
   head "https://github.com/amir-habibvand/pst.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/amir-habibvand/pst/releases/download/v0.1.5"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe: "385c3c18e555553d5d83f65c8f6f69ed6532b62b6dacc889097093d2195816e2"
+  end
+
   depends_on "rust" => :build
   depends_on macos: :sonoma
 
