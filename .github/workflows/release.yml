@@ -1,0 +1,138 @@
+# Releases one of the apps. Each app has a small workflow that calls this one.
+name: Release an app
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: The app's name, such as Pst
+        type: string
+        required: true
+      bump:
+        description: patch, minor or major
+        type: string
+        required: true
+      dry_run:
+        description: Do everything except publishing
+        type: boolean
+        default: false
+    secrets:
+      TAP_KEY:
+        description: Deploy key that can write to homebrew-tap
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+
+env:
+  NAME: ${{ inputs.name }}
+  BUMP: ${{ inputs.bump }}
+  EMPTY: ${{ inputs.dry_run && '--allow-empty' || '' }}
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amir-habibvand/homebrew-tap
+          path: .tap
+          persist-credentials: false
+      - name: Set the version
+        run: python3 .tap/release/prepare.py "$BUMP" "$RUNNER_TEMP/notes.md" $EMPTY
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
+      - name: Test
+        run: cargo test --locked
+      - name: Lint
+        run: cargo clippy --locked --all-targets
+      - name: Build the app
+        run: scripts/bundle.sh && codesign --verify "dist/$NAME.app"
+
+  # Runs no code of the app or its dependencies, because it can write to the repositories.
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.event.repository.name }}
+      DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: amir-habibvand/homebrew-tap
+          ssh-key: ${{ secrets.TAP_KEY }}
+          path: tap
+      - name: Set the version and tag it
+        run: |
+          for r in . ../tap; do
+            git -C $r config user.name "github-actions[bot]"
+            git -C $r config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          done
+          version=$(python3 ../tap/release/prepare.py "$BUMP" "$RUNNER_TEMP/notes.md" $EMPTY)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            # An earlier attempt of this run may have stopped after the tag. Then the rest is done now.
+            [ "$(git rev-parse "v$version^{commit}~1")" = "$GITHUB_SHA" ] || { echo "::error::v$version exists already"; exit 1; }
+            git checkout -q -- .
+          else
+            git commit -q -m "$NAME $version" Cargo.toml Cargo.lock CHANGELOG.md
+            git tag -a "v$version" -m "$NAME $version"
+            # Fails if main has changed since the tests started.
+            git push $DRY --atomic origin HEAD:refs/heads/main "v$version"
+          fi
+          git show --stat "v$version"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Publish the release
+        if: ${{ !inputs.dry_run }}
+        run: gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --verify-tag --title "$NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Update the formula
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/v$VERSION.tar.gz"
+          if [ -n "$DRY" ]; then
+            sha=$(git archive --format=tar.gz "v$VERSION" | sha256sum | cut -d' ' -f1)
+          else
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o "$RUNNER_TEMP/source.tar.gz"
+            tar tzf "$RUNNER_TEMP/source.tar.gz" >/dev/null
+            sha=$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)
+          fi
+          update() {
+            sed -i -e "s#^  url .*#  url \"$url\"#" -e "s#^  sha256 .*#  sha256 \"$sha\"#" "$1"
+            grep -qF "$url" "$1" && grep -qF "$sha" "$1" && ruby -c "$1" >/dev/null
+          }
+          cd ../tap
+          update "Formula/$REPO.rb"
+          git diff
+          git diff --quiet || git commit -q -m "Update $REPO to $VERSION" "Formula/$REPO.rb"
+          # Another app may have been released in the meantime.
+          git pull -q --rebase
+          git push $DRY origin HEAD:refs/heads/main
+          cd ../app
+          if [ -z "$DRY" ]; then
+            git fetch -q origin main
+            git checkout -q --detach origin/main
+          fi
+          update "packaging/$REPO.rb"
+          git diff --quiet || git commit -q -m "Set the checksum of release $VERSION in the formula" "packaging/$REPO.rb"
+          git push $DRY origin HEAD:refs/heads/main
+      - name: Publish the site
+        # Cloudflare publishes the site from this branch.
+        run: git push $DRY origin "v$VERSION^{commit}:refs/heads/release"
