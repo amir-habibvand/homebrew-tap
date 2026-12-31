@@ -144,13 +144,14 @@ jobs:
         run: git push $DRY origin "v$VERSION^{commit}:refs/heads/release"
 
   # Homebrew builds the app from source until this is done, or if it fails.
-  # A build for one version of macOS also works on later ones.
+  # A build for one version of macOS also works on later ones. There is none for Intel,
+  # because Homebrew no longer has a ready-made Rust to build it with there.
   bottle:
     needs: publish
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-15, macos-15-intel]
+        os: [macos-26, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
