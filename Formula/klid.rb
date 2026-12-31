@@ -12,6 +12,7 @@ class Klid < Formula
   bottle do
     root_url "https://github.com/amir-habibvand/klid/releases/download/v0.3.1"
     sha256 cellar: :any_skip_relocation, arm64_sequoia: "3da4ba30b385f915951dec0e2ff5fb977705a58b67ed735ba72cb200a975a0e8"
+    sha256 cellar: :any_skip_relocation, arm64_tahoe: "b2e7edadb5536e3b2b60c4d7051fc09aa33c2b2db4b648ed9ad4ce7c088ff8f3"
   end
 
   depends_on "rust" => :build
