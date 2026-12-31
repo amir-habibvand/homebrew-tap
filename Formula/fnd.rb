@@ -13,8 +13,8 @@ class Fnd < Formula
 
   bottle do
     root_url "https://github.com/amir-habibvand/fnd/releases/download/v0.1.1"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "1ddb50393422b893acfb25693d4c4cfde8b27496ef430b93333348aa01fd35b7"
     sha256 cellar: :any_skip_relocation, arm64_tahoe: "31652da0ff4ba15e88fdf0c95017dc62ab033825d0f0c0a98a77b72849ef942c"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "1ddb50393422b893acfb25693d4c4cfde8b27496ef430b93333348aa01fd35b7"
   end
 
   depends_on "rust" => :build

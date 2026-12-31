@@ -17,6 +17,15 @@ import sys
 BLOCK = re.compile(r"^  bottle do\n(.*?)^  end\n\n?", re.M | re.S)
 LINE = re.compile(r'^    sha256 cellar: :(any|any_skip_relocation), (\w+): "([0-9a-f]{64})"$', re.M)
 
+# Homebrew takes the first build in the list that is not too new for the Mac, so the newest comes first.
+# A macOS that is not listed here counts as newer than these.
+OLD_TO_NEW = ["sequoia", "tahoe"]
+
+
+def age(tag):
+    system = tag.removeprefix("arm64_")
+    return -OLD_TO_NEW.index(system) if system in OLD_TO_NEW else -len(OLD_TO_NEW)
+
 
 def bottles(name, version, folder):
     for file in sorted(folder.glob("*.bottle.json")):
@@ -47,7 +56,7 @@ def main():
         new = dict(bottles(path.stem, version, pathlib.Path(folder)))
         if not new:
             sys.exit(f"{folder}: there are no builds")
-        lines = "".join(f'    sha256 cellar: :{c}, {t}: "{s}"\n' for t, (c, s) in sorted({**known, **new}.items()))
+        lines = "".join(f'    sha256 cellar: :{c}, {t}: "{s}"\n' for t, (c, s) in sorted({**known, **new}.items(), key=lambda b: age(b[0])))
         block = f'  bottle do\n    root_url "{root}"\n{lines}  end\n\n'
         text, count = re.subn(r"^  depends_on ", lambda m: block + m[0], text, count=1, flags=re.M)
         if count != 1:
