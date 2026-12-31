@@ -9,6 +9,11 @@ class Klid < Formula
   license "GPL-3.0-only"
   head "https://github.com/amir-habibvand/klid.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/amir-habibvand/klid/releases/download/v0.3.1"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "3da4ba30b385f915951dec0e2ff5fb977705a58b67ed735ba72cb200a975a0e8"
+  end
+
   depends_on "rust" => :build
   depends_on macos: :sonoma
 
