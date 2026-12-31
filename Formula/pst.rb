@@ -12,6 +12,7 @@ class Pst < Formula
   bottle do
     root_url "https://github.com/amir-habibvand/pst/releases/download/v0.1.5"
     sha256 cellar: :any_skip_relocation, arm64_tahoe: "385c3c18e555553d5d83f65c8f6f69ed6532b62b6dacc889097093d2195816e2"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "07fc8921e3752baeb2e9c78a33fbfdea70e68e893e3beb7b114042f0b171adef"
   end
 
   depends_on "rust" => :build
