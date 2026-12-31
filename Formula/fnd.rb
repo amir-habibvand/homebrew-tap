@@ -1,0 +1,40 @@
+# typed: strict
+# frozen_string_literal: true
+
+# Homebrew formula. Copy it to Formula/fnd.rb in the repository "homebrew-tap".
+# After tagging a new release, update url and sha256: curl -L <url> | shasum -a 256
+class Fnd < Formula
+  desc "Keyboard-first file search"
+  homepage "https://github.com/amir-habibvand/fnd"
+  url "https://github.com/amir-habibvand/fnd/archive/refs/tags/v0.1.0.tar.gz"
+  sha256 "83566cdf45ef3fcad23c43fb2bff6f4b4aa71111cfbff5633e3077e692e754ab"
+  license "GPL-3.0-only"
+  head "https://github.com/amir-habibvand/fnd.git", branch: "main"
+
+  depends_on "rust" => :build
+  depends_on macos: :sonoma
+
+  def install
+    system "scripts/bundle.sh", prefix
+    bin.install_symlink prefix/"Fnd.app/Contents/MacOS/Fnd" => "fnd"
+  end
+
+  def caveats
+    <<~EOS
+      Start Fnd with:
+        fnd start
+      Then press Control-Shift-F to find a file.
+
+      To teach Claude Code, Codex and other AI agents to use it:
+        fnd skill install
+    EOS
+  end
+
+  test do
+    ENV["FND_DIR"] = testpath/"settings"
+    (testpath/"files").mkpath
+    (testpath/"files/hello.txt").write "good morning"
+    system bin/"fnd", "config", "set", "folders", testpath/"files"
+    assert_match "hello.txt", shell_output("#{bin}/fnd -c morning")
+  end
+end
