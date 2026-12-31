@@ -12,7 +12,7 @@ brew install amir-habibvand/tap/fnd
 | [klid](https://github.com/amir-habibvand/klid) | A keyboard-first password manager for macOS |
 | [fnd](https://github.com/amir-habibvand/fnd) | A keyboard-first file search for macOS |
 
-On Macs with Apple silicon and macOS 15 or later, Homebrew installs a ready-made build of releases that have one. Otherwise it builds the app from source, which takes a few minutes.
+On Macs with Apple silicon and macOS 15 or later, Homebrew installs a ready-made build of releases that have one. Otherwise it builds the app from source, which takes a few minutes. To always build from source, add `--build-from-source`.
 
 ## Releases
 
